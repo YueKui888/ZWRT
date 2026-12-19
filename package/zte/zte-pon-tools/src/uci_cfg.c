@@ -2163,6 +2163,15 @@ static void apply_common_pon_opt(struct zte_uci_cfg *cfg, const char *key,
 					strcasecmp(val, "off") != 0);
 			cfg->enabled_set = true;
 		}
+	} else if ((!strcmp(key, "led") || !strcmp(key, "led_los") ||
+		    !strcmp(key, "los_led")) && *val) {
+		/* auto: only light the PON LEDs while the ONU is really in use */
+		if (!strcmp(val, "off") || !strcmp(val, "0"))
+			cfg->led_los = 2U;
+		else if (!strcmp(val, "on") || !strcmp(val, "1"))
+			cfg->led_los = 1U;
+		else
+			cfg->led_los = 0U;
 	} else if (!strcmp(key, "mode") && *val && (!only_if_empty || !cfg->mode_str[0])) {
 		snprintf(cfg->mode_str, sizeof(cfg->mode_str), "%s", val);
 		cfg->pon_mode = zte_mode_from_str(val);
