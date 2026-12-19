@@ -3,7 +3,7 @@
  * Device Tree for Skyworth SK-D841N (China Mobile GPON/XG-PON ONU with POTS,
  * HW V2.0, vid=5 / TDY0A)
  *
- * Derived from the live vendor firmware of unit D0F99B-WLGP9D17BE88
+ * Derived from the live vendor firmware of a reference unit
  * (SW V2.0.0 2024-06-03, kernel 4.19.136+, U-Boot 2.0.0 20240603233129) by
  * reading /sys/firmware/fdt, /proc/mtd and dmesg over the OEM telnet shell:
  *
@@ -35,10 +35,10 @@
  *   0x00000000   2 MiB  boot           zxboot 2.0.0        (read-only)
  *   0x00200000  32 MiB  kernel1        our pure-FIT slot (phys. OEM kernel0)
  *   0x02200000  32 MiB  ubiconcat0     reclaimed OEM kernel1
- *   0x04200000   6 MiB  others         UpModeInfo/ZXICVID
- *   0x04800000   4 MiB  parameter tags TAGH0201 paramtag
- *   0x04c00000   8 MiB  usercfg        BOSA calibration
- *   0x05400000   4 MiB  middleware     /important_bak
+ *   0x04200000   6 MiB  others         UpModeInfo/ZXICVID  (read-only)
+ *   0x04800000   4 MiB  parameter tags TAGH0201 paramtag   (read-only)
+ *   0x04c00000   8 MiB  usercfg        BOSA calibration   (read-only)
+ *   0x05400000   4 MiB  middleware     /important_bak     (read-only)
  *   0x05800000   4 MiB  wlan           BOSA LUTs          (read-only)
  *   0x05c00000 164 MiB  ubiconcat1     reclaimed phoneapp0 + osgi0 +
  *                                      plugin_data + osgi1 + phoneapp1 + awifi
@@ -93,11 +93,15 @@
 	 *  - PWR      gpio0.10  (default on)
 	 *  - PON      gpio3.15  (driven by zte-pond via :pon)
 	 *  - LOS      gpio0.9   (red, driven by zte-pond via :los)
-	 *  - WAN      gpio1.8   (driven by zte-pond via :net)
-	 *  - LAN1..4  gpio4.2..4.5 (OEM led_lan0..led_lan3)
-	 *  - USB      gpio1.5   (OEM led_usb1, led-id 0x34)
+	 *  - WAN      gpio1.8   (driven by zte-pond via :net, Candidate)
+	 *  - LAN1     driven by the RTL8221B PHY LED0 pin, not a SoC GPIO
+	 *  - LAN2..4  gpio4.3..4.5 (OEM led_lan1..led_lan3, Candidate)
+	 *  - USB      gpio1.5   (OEM led_usb1, led-id 0x34; verified)
 	 *  - PHONE    gpio2.3   (OEM led_phone1, led-id 0x51, POTS unsupported)
-	 *  - WLAN     gpio4.1   (OEM led_wlan, no radio fitted)
+	 *  - WLAN     gpio4.1   (OEM led_wlan, no radio fitted, Candidate)
+	 * Verified on hardware: PWR, PON, LOS, USB. The remaining pins are
+	 * taken from the OEM `leds_5` node and are marked Candidate until
+	 * individually verified.
 	 * The OEM `led_wps` (gpio0.13) is omitted: p0-13 stays muxed as the CPU
 	 * PWM output by &pwm_pins, so that pad cannot drive an LED here.
 	 */
@@ -129,13 +133,6 @@
 			function = "wan";
 			color = <LED_COLOR_ID_GREEN>;
 			gpios = <&gpio1 8 GPIO_ACTIVE_LOW>;
-			default-state = "off";
-		};
-
-		led-lan1 {
-			function = "lan1";
-			color = <LED_COLOR_ID_GREEN>;
-			gpios = <&gpio4 2 GPIO_ACTIVE_LOW>;
 			default-state = "off";
 		};
 
@@ -204,10 +201,9 @@
 	 * Concatenate the two non-contiguous reclaimable SPI-NAND spans into a
 	 * single 196 MiB (0x0c400000) shared dynamic UBI ("ubi0:rootfs" +
 	 * "ubi0:rootfs_data") while keeping the vendor data partitions at their
-	 * stock offsets.  others / parameter tags / usercfg / middleware stay
-	 * writable because the OEM firmware rewrites them (boot flags, paramtag,
-	 * BOSA calibration batches) and we have to restore them from the
-	 * pre-flash backup; only boot and wlan are pinned read-only.
+	 * stock offsets.  others / parameter tags / usercfg / middleware are
+	 * pinned read-only together with boot and wlan; they can be restored
+	 * from the pre-flash backup if needed.
 	 *  - ubiconcat0:  32 MiB @ 0x02200000 (inactive OEM kernel1 slot)
 	 *  - ubiconcat1: 164 MiB @ 0x05c00000 (phoneapp0 + osgi0 + plugin_data
 	 *                                      + osgi1 + phoneapp1 + awifi)
@@ -245,8 +241,8 @@
 /*
  * Realtek RTL8226 / RTL8221B C45 2.5G PHY at MDIO1 address 5 (vendor
  * pon_plat mdio_8226_id = 1, dmesg "phy_name:[phy_RTL8226]_[1]"). The 2.5G
- * port LED is a discrete GPIO here (gpio4.2 = led-lan1), so no PHY LED child
- * node is described.
+ * port LED is wired to the PHY LED0 pin (not a SoC GPIO); the PHY driver
+ * maps LED0 to all link speeds (see patch 734).
  */
 &mdio1 {
 	status = "okay";
@@ -279,10 +275,12 @@
 /*
  * BOSA laser TX power-down sits on gpio2.2 (active low) and optical signal
  * detect on gpio2.1 (active high, vendor `opsd-gpio = <&gpio2 1 0>`); burst
- * enable p2-2 is inherited via pon_ben_pins. The TXP polarity is inherited
- * from the homologous TDY0A design and still needs PON-link verification on
- * real hardware. &pon_serdes stays disabled so zx279133-pon can switch SerDes
- * and MAC across XG-PON / GPON / XGS-PON / 1G-EPON / 10G-EPON at runtime.
+ * enable p2-2 is inherited via pon_ben_pins. The TXP polarity matches the
+ * homologous TDY0A design and is verified on hardware: the ONU reaches
+ * O5 (Operation) with tx_laser=1 and valid DDM TX power on a live PON link.
+ * &pon_serdes stays disabled so
+ * zx279133-pon can switch SerDes and MAC across XG-PON / GPON / XGS-PON /
+ * 1G-EPON / 10G-EPON at runtime.
  */
 &pon_port {
 	txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
@@ -339,24 +337,28 @@
 			partition@4200000 {
 				label = "others";
 				reg = <0x04200000 0x00600000>;
+				read-only;
 			};
 
 			/* Primary TAGH0201 paramtag (MAC, PON SN, "SK-D841N"). */
 			partition@4800000 {
 				label = "parameter tags";
 				reg = <0x04800000 0x00400000>;
+				read-only;
 			};
 
 			/* Preserved JFFS2 (/userconfig): BOSA LUTs, *_datas_backup. */
 			partition@4c00000 {
 				label = "usercfg";
 				reg = <0x04c00000 0x00800000>;
+				read-only;
 			};
 
 			/* Preserved JFFS2 (/important_bak): paramtag & flag_type backup. */
 			partition@5400000 {
 				label = "middleware";
 				reg = <0x05400000 0x00400000>;
+				read-only;
 			};
 
 			/* Preserved JFFS2 (/wlan): primary GN28L9x/UX336x BOSA LUTs. */
